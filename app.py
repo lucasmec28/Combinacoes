@@ -20,6 +20,7 @@ from project_io import dump_project, load_project, robot_tsv, audit_csv
 from excel_export import robot_xlsx
 from word_export import combinations_docx
 from revisions import REVISIONS
+from action_grid import available_types, table_rows, apply_rows, forced_profile, RELATIONS
 
 st.set_page_config(page_title='Combinações • Robot', page_icon='🏗️', layout='wide')
 st.markdown('''<style>
@@ -117,16 +118,52 @@ if st.session_state.get('import_notice'):
 st.caption('Cadastre os casos, defina os critérios e copie a tabela. Fatores e decisões ficam disponíveis para conferência.')
 if p['name'].startswith('Exemplo didático'):
     st.info('EXEMPLO FICTÍCIO — os carregamentos e a categoria de uso servem para demonstrar a interface. Substitua-os pelos critérios do seu projeto.')
-tab_actions,tab_result,tab_bank,tab_help,tab_history=st.tabs(['01 · Ações','02 · Gerar e copiar','03 · Fatores e critérios','Como usar','Histórico de revisões'])
+tab_actions,tab_result,tab_bank,tab_help,tab_history=st.tabs(
+    ['01 · Ações','02 · Gerar e copiar','03 · Fatores e critérios','Como usar','Histórico de revisões'],
+    key='primary_tab', on_change='rerun')
 with tab_actions:
-    left,right=st.columns([1.15,1],gap='large')
+    st.subheader('Casos de carregamento')
+    if p['actions']:
+        if pending := st.session_state.pop('action_grid_notice', None):
+            cases=', '.join(map(str,pending))
+            st.warning(f'Tabela salva. Antes de gerar, use Editar ação para definir a categoria ψ nos casos: {cases}.')
+        elif st.session_state.pop('action_grid_saved', False):
+            st.success('Tabela salva.')
+        st.caption('Edite Caso, Nome e Grupo diretamente. Tipo e Relação têm listas. Clique em Salvar alterações da tabela antes de gerar.')
+        with st.form('action_grid_form'):
+            summary=pd.DataFrame(table_rows(p))
+            summary['Grupo']=summary['Grupo'].astype('Int64')
+            edited=st.data_editor(
+                summary, hide_index=True, width='stretch', num_rows='fixed',
+                disabled=['Ativo','Famílias'],
+                column_config={
+                    'Caso':st.column_config.NumberColumn(min_value=1,max_value=2147483646,step=1,format='%d',required=True),
+                    'Nome':st.column_config.TextColumn(required=True),
+                    'Tipo':st.column_config.SelectboxColumn(options=available_types(p),required=True),
+                    'Grupo':st.column_config.NumberColumn(min_value=0,max_value=2147483646,step=1,format='%d',help='Vazio ou 0 = sem grupo.'),
+                    'Relação':st.column_config.SelectboxColumn(options=list(RELATIONS.values()),required=True),
+                },
+                key=f"action_grid_{rev}_{st.session_state.edit_revision}_{p['standard']}",
+            )
+            if st.form_submit_button('Salvar alterações da tabela'):
+                try:
+                    candidate,pending=apply_rows(p,edited.astype(object).where(pd.notna(edited),None).to_dict('records'))
+                    if candidate != p:
+                        p['actions']=candidate['actions']
+                        st.session_state.edit_index=None
+                        st.session_state.edit_revision+=1
+                        if pending:
+                            st.session_state.action_grid_notice=pending
+                        else:
+                            st.session_state.action_grid_saved=True
+                        st.rerun()
+                    else:
+                        st.caption('Sem alterações para salvar.')
+                except InputError as exc:
+                    st.error(str(exc))
+    left,right=st.columns([1,1],gap='large')
     with left:
-        st.subheader('Casos de carregamento')
         if p['actions']:
-            summary=[{'Ativo':a['active'],'Caso':a['case'],'Nome':a['name'],'Tipo':TYPES.get(a['type'],{}).get('label','Personalizada'),
-                      'Grupo':str(a['group'] or '—'),'Relação':{'exclusive':'Incompatíveis','compatible':'Compatíveis'}.get(a['compatibility'],'—'),
-                      'Famílias':', '.join(a['families'])} for a in p['actions']]
-            st.dataframe(pd.DataFrame(summary),hide_index=True,width='stretch')
             selected=st.selectbox('Escolha uma ação para editar',range(len(p['actions'])),format_func=lambda i:f"{p['actions'][i]['case']} · {p['actions'][i]['name']}",key=f'select_{rev}')
             b1,b2,b3=st.columns(3)
             if b1.button('Editar ação'):
@@ -172,8 +209,7 @@ with tab_actions:
         else:a['custom']=None
         if nature=='Q' and a['type']!='CUSTOM':
             profiles=[k for k in PROFILES if (p['standard'],k) in PSI]
-            forced={'VEN':'VEN','TEM':'TEM'}.get(a['type'])
-            if a['type']=='TRU' and p['standard']=='NBR 8800:2024':forced='TRU'
+            forced=forced_profile(p['standard'],a['type'])
             a['profile']=forced if forced else pick('Categoria para ψ0 / ψ1 / ψ2',profiles,base['profile'],key+'profile',{k:v['label'] for k,v in PROFILES.items()})
             if forced:st.caption(f"Perfil ψ vinculado: {PROFILES[forced]['label']}")
             if (p['standard'], a['profile']) in PSI:
@@ -232,7 +268,8 @@ with tab_actions:
 with tab_result:
     st.subheader('Gerar, conferir e copiar')
     st.caption('A saída inclui Nome, Tipo de combinação (ELU/ELS ou ULS/SLS), casos numéricos e coeficientes. Os nomes seguem a família e a sequência, por exemplo ELUN_00001.')
-    if st.button('Gerar combinações',type='primary'):
+    if st.button('Gerar combinações',type='primary',
+                 on_click=lambda: st.session_state.update(primary_tab='02 · Gerar e copiar')):
         st.session_state.pop('result',None)
         try:
             with st.spinner('Validando entradas e gerando combinações…'):
@@ -303,7 +340,7 @@ with tab_help:
     st.subheader('Do cadastro ao Robot')
     st.markdown('''1. Escolha a norma e as famílias de combinação no menu lateral. Essa seleção vale para todas as ações; ações excepcionais participam apenas de ELU excepcional.
 2. Selecione como aplicar γ. **Por tipo** usa os coeficientes específicos de aço, carga permanente, vento etc. **γ comum para as variáveis** só usa a linha de ações agrupadas quando há 2 ou mais grupos de variáveis ativas; com um grupo, usa os fatores próprios. Isso não significa considerar ações truncadas.
-3. Cadastre cada carregamento com o **mesmo número do caso no Robot** e um nome. Se a sobrecarga é o caso 4 no Robot, cadastre 4 aqui, mesmo que seja a terceira linha da lista.
+3. Cadastre cada carregamento com o **mesmo número do caso no Robot** e um nome. Se a sobrecarga é o caso 4 no Robot, cadastre 4 aqui, mesmo que seja a terceira linha da lista. Para alterar casos já cadastrados, edite as células e salve as alterações da tabela. Use **Editar ação** para categoria ψ, fatores manuais e vínculos.
 4. Para quatro ventos alternativos, use quatro casos com o mesmo grupo e relação **Incompatíveis**. Deixe o vínculo avançado desmarcado: ele serve para partes inseparáveis de uma única ação física.
 5. Ajuste as hipóteses de G e os controles de Q conforme sua análise. As hipóteses favorável/desfavorável de G não exigem texto de justificativa.
 6. Gere as combinações e copie o texto, ou baixe o **Excel (.xlsx)** e copie as células da aba ROBOT a partir de A1. Cole na coluna **Nome** do Robot com **Tipo de combinação** imediatamente ao lado, antes de Caso e Coeficiente. A saída já inclui ELU/ELS (ou ULS/SLS); confira se o Robot aceitou esses rótulos.
