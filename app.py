@@ -19,7 +19,7 @@ from engine import (BANK, BANK_HASH, TYPES, PROFILES, GAMMA, PSI, FAMILIES, RULE
 from project_io import dump_project, load_project, robot_tsv, audit_csv
 from excel_export import robot_xlsx
 import word_export
-if getattr(word_export, 'WORD_LAYOUT', None) != 'aga-table-1':
+if getattr(word_export, 'WORD_LAYOUT', None) != 'native-tables-2':
     importlib.reload(word_export)
 from word_export import combinations_docx
 from revisions import REVISIONS
@@ -300,8 +300,8 @@ with tab_result:
             d1,d2,d3=st.columns(3)
             d1.download_button('Baixar Excel para copiar (.xlsx)',robot_xlsx(rows,type_language),'robot_combinacoes.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',on_click='ignore',type='primary')
             d2.download_button('Baixar texto tabulado (.tsv)',text.encode('utf-8-sig'),'robot_combinacoes.tsv','text/tab-separated-values',on_click='ignore')
-            d3.download_button('Baixar Word para MC (.docx)',combinations_docx(rows,p['name']),'combinacoes_mc.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',on_click='ignore')
-            st.caption('Word: uma tabela editável por família selecionada, com os nomes das combinações e os coeficientes originais em vírgula decimal.')
+            d3.download_button('Baixar Word para MC (.docx)',combinations_docx(rows,p['name'],actions=p['actions']),'combinacoes_mc.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',on_click='ignore')
+            st.caption('Word: quadro de carregamentos (Grupo, Carregamento e Sigla) e uma tabela editável por família selecionada. Use o campo Nome para a sigla que deve aparecer nas expressões.')
             st.caption('Excel: abra o .xlsx, na aba ROBOT copie a região preenchida desde A1 e cole na coluna Nome do Robot. O arquivo já tem uma célula para cada caso e coeficiente; não precisa configurar delimitadores. O separador decimal acima vale para o texto; no Excel é o definido pelo seu sistema.')
             with st.expander('Arquivos de conferência e projeto'):
                 st.download_button('Baixar conferência (.csv)',audit_csv(rows),'conferencia_fatores.csv','text/csv',on_click='ignore')
@@ -347,7 +347,7 @@ with tab_help:
 4. Para quatro ventos alternativos, use quatro casos com o mesmo grupo e relação **Incompatíveis**. Deixe o vínculo avançado desmarcado: ele serve para partes inseparáveis de uma única ação física.
 5. Ajuste as hipóteses de G e os controles de Q conforme sua análise. As hipóteses favorável/desfavorável de G não exigem texto de justificativa.
 6. Gere as combinações e copie o texto, ou baixe o **Excel (.xlsx)** e copie as células da aba ROBOT a partir de A1. Cole na coluna **Nome** do Robot com **Tipo de combinação** imediatamente ao lado, antes de Caso e Coeficiente. A saída já inclui ELU/ELS (ou ULS/SLS); confira se o Robot aceitou esses rótulos.
-7. Para a memória de cálculo, baixe o Word com as combinações selecionadas, em tabelas editáveis por família, com nome e expressão de cada combinação.
+7. Para a memória de cálculo, baixe o Word com as combinações selecionadas, com o quadro de carregamentos e tabelas editáveis por família.
 8. Baixe o projeto JSON para continuar depois. Projetos PY01 podem ser reabertos; a seleção global de famílias substitui as antigas seleções individuais.
 
 **Exemplo didático:** 1 permanente, 1 sobrecarga e 4 ventos incompatíveis. Resultado esperado: 24 ELU normais, 14 ELS raras, 10 ELS frequentes e 2 ELS quase permanentes (50 no total). Quatro hipóteses com vento principal, PP igual a 1 e sobrecarga acompanhante são descartadas pelo critério PY04.

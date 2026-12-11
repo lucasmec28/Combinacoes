@@ -134,7 +134,7 @@ Projetos carregam a identificação do banco e recusam versões diferentes. Muda
 ## Saídas PY03 em 27 de outubro de 2026
 
 - Tipo de combinação é a segunda coluna, entre Nome e o primeiro Caso, no TSV e XLSX.
-- Word exporta uma tabela editável por família selecionada no padrão AGA, com nome e expressão da combinação. Mantém os nomes gerados, a vírgula decimal e a precisão dos coeficientes. O número interno dado pelo Robot só existe após importar e não é inventado na exportação.
+- Word exporta uma tabela editável por família selecionada, com nome e expressão da combinação. O quadro inicial lista os carregamentos presentes nas famílias exportadas (Grupo, Carregamento e Sigla), mesclando os grupos cadastrados. Usa o tipo do cadastro para Carregamento e o Nome para Sigla. Mantém os nomes gerados, a vírgula decimal e a precisão dos coeficientes. O número interno dado pelo Robot só existe após importar e não é inventado na exportação.
 - Coeficientes exibem no mínimo duas casas, preservando precisão adicional. Famílias, casos, fatores, sinais e banco normativo não foram alterados.
 - Dependência nova: python-docx 1.2.0. Inclua word_export.py na atualização.
 - 54 testes executados com sucesso, incluindo AppTest, seleção de famílias, mudança de entradas e exportações. Inspeção de colagem no Robot continua pendente; revisão de saídas não representa validação normativa nova.

@@ -8,7 +8,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, Twips, RGBColor
-from engine import InputError
+from engine import InputError, TYPES
 from project_io import combination_type
 
 
@@ -51,7 +51,7 @@ def combination_expression(combination):
     return ''.join(terms) or '0'
 
 
-WORD_LAYOUT = "aga-table-1"
+WORD_LAYOUT = "native-tables-2"
 _TABLE_TITLES = {
     'ELUN': 'ELU NORMAIS',
     'ELUE': 'ELU ESPECIAIS',
@@ -86,12 +86,10 @@ def _cell_text(cell, text, *, center=False, bold=False):
         fmt.keep_with_next = True
 
 
-def _combination_table(doc, family, rows):
-    table = doc.add_table(rows=1, cols=2)
+def _new_table(doc, widths):
+    table = doc.add_table(rows=1, cols=len(widths))
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
-    # Largura útil e proporção do quadro de referência da AGA.
-    widths = (Twips(2236), Twips(7674))
     for col, width in zip(table.columns, widths):
         col.width = width
     props = table._tbl.tblPr
@@ -105,6 +103,63 @@ def _combination_table(doc, family, rows):
     for side, size in (('top', 10), ('left', 90), ('bottom', 10), ('right', 90)):
         margins.append(_word_element(side, w=size, type='dxa'))
     props.insert_element_before(margins, 'w:tblLook')
+    return table
+
+
+_LOAD_LABELS = {
+    'ACO': 'Peso próprio – estrutura de aço', 'EQ': 'Peso próprio – equipamentos',
+    'PRE': 'Peso próprio – pré-moldados', 'MAD': 'Peso próprio – madeira',
+    'ADI': 'Elementos industrializados com adições in loco',
+    'RET': 'Retração e recalques de apoio', 'PRO': 'Protensão',
+    'TEM': 'Temperatura atmosférica', 'TRU': 'Ação truncada por dispositivo físico',
+    'OUT': 'Outras ações variáveis', 'EXC': 'Ação excepcional',
+    'CUSTOM': 'Ação personalizada',
+}
+
+
+def _load_table(doc, actions, used_cases):
+    listed = [a for a in actions if a.get('active', True) and a['case'] in used_cases]
+    if not listed:
+        return
+    groups = {}
+    for action in listed:
+        group = action.get('group')
+        # Ações sem grupo não são um grupo comum.
+        key = ('group', group) if group else ('case', action['case'])
+        groups.setdefault(key, []).append(action)
+    widths = (Twips(1470), Twips(5970), Twips(2470))
+    table = _new_table(doc, widths)
+    header = table.rows[0]
+    header._tr.get_or_add_trPr().append(_word_element('cantSplit'))
+    header._tr.get_or_add_trPr().append(_word_element('tblHeader'))
+    for cell, width, label, center in zip(header.cells, widths, ('Grupo', 'Carregamento', 'Sigla'), (True, False, True)):
+        cell.width = width
+        _cell_text(cell, label, center=center, bold=True)
+        cell._tc.get_or_add_tcPr().insert_element_before(
+            _word_element('shd', val='clear', color='auto', fill='D9D9D9'), 'w:vAlign')
+    for (kind, value), entries in sorted(groups.items(), key=lambda it: (it[0][0] != 'case', it[0][1])):
+        for i, action in enumerate(entries):
+            row = table.add_row()
+            row._tr.get_or_add_trPr().append(_word_element('cantSplit'))
+            group_cell, desc, sigla = row.cells
+            if kind == 'group':
+                # Mesclagem nativa: início na primeira linha, continuação apenas neste grupo.
+                if len(entries) > 1:
+                    group_cell._tc.vMerge = 'restart' if i == 0 else 'continue'
+                if i == 0:
+                    _cell_text(group_cell, str(value), center=True)
+            else:
+                _cell_text(group_cell, '—', center=True)
+            code = action.get('type')
+            label = _LOAD_LABELS.get(code) or TYPES.get(code, {}).get('label') or '—'
+            _cell_text(desc, word_text(label))
+            _cell_text(sigla, ' '.join(word_text(action['name']).split()), center=True)
+    doc.add_paragraph().paragraph_format.space_after = Pt(0)
+
+
+def _combination_table(doc, family, rows):
+    widths = (Twips(2236), Twips(7674))
+    table = _new_table(doc, widths)
     row = table.rows[0]
     for cell, width in zip(row.cells, widths):
         cell.width = width
@@ -122,12 +177,14 @@ def _combination_table(doc, family, rows):
         _cell_text(expression, combination_expression(combination))
 
 
-def combinations_docx(combinations, project_name=''):
+def combinations_docx(combinations, project_name='', *, actions=()):
     """Cria uma tabela por família selecionada, sem mudar nomes ou fatores."""
     tables = {}
+    used_cases = set()
     for combination in combinations:
         combination_type(combination.family)
         tables.setdefault(combination.family, []).append(combination)
+        used_cases.update(case for case, coefficient in combination.cases if coefficient != 0)
     doc = Document()
     section = doc.sections[0]
     section.page_width, section.page_height = Cm(21), Cm(29.7)
@@ -149,8 +206,10 @@ def combinations_docx(combinations, project_name=''):
     if project_name:
         doc.add_paragraph(word_text(project_name)).paragraph_format.keep_with_next = True
     if tables:
-        intro = doc.add_paragraph('Cada linha apresenta o nome da combinação e sua expressão.')
-        intro.paragraph_format.keep_with_next = True
+        if actions:
+            intro = doc.add_paragraph('Carregamentos considerados nas combinações selecionadas')
+            intro.paragraph_format.keep_with_next = True
+            _load_table(doc, actions, used_cases)
         for family, rows in tables.items():
             _combination_table(doc, family, rows)
             # Enter real entre as tabelas, sem quebra de página forçada.

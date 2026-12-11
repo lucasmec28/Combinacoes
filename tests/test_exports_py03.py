@@ -86,6 +86,35 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(table._tbl.getnext().tag.rsplit('}',1)[-1], 'p')
         self.assertFalse(doc._element.xpath('.//w:pageBreakBefore'))
 
+    def test_word_load_groups_merge_only_their_used_cases(self):
+        actions=[
+            {'case':1,'group':5,'type':'VEN','name':'VX+'},
+            {'case':2,'group':None,'type':'ACO','name':'PP'},
+            {'case':3,'group':4,'type':'TEM','name':'T+'},
+            {'case':4,'group':5,'type':'VEN','name':'VX-'},
+            {'case':5,'group':4,'type':'TEM','name':'T-'},
+            {'case':6,'group':None,'type':'EQ','name':'EQ'},
+            {'case':7,'group':5,'type':'VEN','name':'VY+'},
+        ]
+        selected=actions[:6]
+        rows=[Combination('ELUN_00017','ELUN',tuple((a['case'],D('1')) for a in selected),
+                          detail=tuple(selected))]
+        doc=Document(BytesIO(combinations_docx(rows,actions=actions)))
+        tbl=doc.tables[0]
+        self.assertEqual([[c.text for c in r.cells] for r in tbl.rows],[
+            ['Grupo','Carregamento','Sigla'],
+            ['—','Peso próprio – estrutura de aço','PP'],
+            ['—','Peso próprio – equipamentos','EQ'],
+            ['4','Temperatura atmosférica','T+'],
+            ['4','Temperatura atmosférica','T-'],
+            ['5','Vento','VX+'],
+            ['5','Vento','VX-'],
+        ])
+        self.assertEqual([r.tc_lst[0].vMerge for r in tbl._tbl.tr_lst[1:]],
+                         [None,None,'restart','continue','restart','continue'])
+        self.assertEqual(doc.tables[1].rows[1].cells[0].text,'ELUN_00017')
+        self.assertEqual(doc.tables[1].rows[1].cells[1].text,combination_expression(rows[0]))
+
     def test_empty_exports(self):
         self.assertEqual(robot_tsv([]),'')
         self.assertTrue(combinations_docx([]))
@@ -93,8 +122,8 @@ class ExportTests(unittest.TestCase):
         at=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py'),default_timeout=30).run()
         next(b for b in at.button if b.label=='Carregar exemplo didático').click().run()
         exported = []
-        def record(*args):
-            data = combinations_docx(*args)
+        def record(*args, **kwargs):
+            data = combinations_docx(*args, **kwargs)
             exported.append(data)
             return data
         with patch('word_export.combinations_docx', side_effect=record) as exporter:
@@ -102,8 +131,9 @@ class ExportTests(unittest.TestCase):
             exporter.assert_called()
             exported_rows=exporter.call_args.args[0]
             doc=Document(BytesIO(exported[-1]))
-            self.assertEqual(len(doc.tables),len({c.family for c in exported_rows}))
-            actual=[(r.cells[0].text,r.cells[1].text) for t in doc.tables for r in t.rows[1:]]
+            self.assertEqual(len(doc.tables),1+len({c.family for c in exported_rows}))
+            self.assertEqual([c.text for c in doc.tables[0].rows[0].cells],['Grupo','Carregamento','Sigla'])
+            actual=[(r.cells[0].text,r.cells[1].text) for t in doc.tables[1:] for r in t.rows[1:]]
             self.assertEqual(actual,[(c.name,combination_expression(c)) for c in exported_rows])
         self.assertFalse(at.exception)
         self.assertIn('\tELU\t',at.code[0].value)
