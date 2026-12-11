@@ -4,6 +4,7 @@ from io import BytesIO
 from decimal import Decimal as D
 from zipfile import ZipFile
 from pathlib import Path
+from unittest.mock import patch
 from docx import Document
 from openpyxl import load_workbook
 from streamlit.testing.v1 import AppTest
@@ -50,27 +51,60 @@ class ExportTests(unittest.TestCase):
         before=deepcopy(rows)
         data=combinations_docx(rows,'Projeto teste')
         doc=Document(BytesIO(data));strings=[p.text for p in doc.paragraphs]
-        expressions=[t for t in strings if t[:1].isdigit()]
-        self.assertEqual(len(expressions),len(rows))
-        for i,(line,c) in enumerate(zip(expressions,rows),1):
-            self.assertEqual(line,f'{i}- {combination_expression(c)}')
+        self.assertEqual(len(doc.tables),1)
+        table=doc.tables[0]
+        self.assertEqual(table.cell(0,0).text,'COMBINAÇÕES ELS FREQUENTES (ELSF)')
+        self.assertEqual(len(table._tbl.tr_lst[0].tc_lst),1)
+        self.assertTrue(table.rows[0]._tr.xpath('./w:trPr/w:tblHeader'))
+        self.assertTrue(all(row._tr.xpath('./w:trPr/w:cantSplit') for row in table.rows))
+        self.assertEqual(len(table.rows),len(rows)+1)
+        for row,c in zip(table.rows[1:],rows,strict=True):
+            self.assertEqual([cell.text for cell in row.cells],[c.name, combination_expression(c)])
         self.assertEqual(rows,before)
         self.assertNotIn(FAMILIES['ELUN'],strings)
+        self.assertEqual(doc._element.body[-2].tag.rsplit('}',1)[-1], 'p')
         with ZipFile(BytesIO(data)) as z:
             self.assertFalse(any(n.startswith('word/media/') for n in z.namelist()))
             self.assertNotIn(b'oMath',z.read('word/document.xml'))
     def test_word_xml_controls_do_not_break_exports(self):
         c=Combination('X','ELUN',((1,D('1.25')),),detail=({'case':1,'name':'PP\x00teste'},))
         doc=Document(BytesIO(combinations_docx([c],'Projeto\x00teste')))
-        self.assertIn('1- 1,25PPteste',[p.text for p in doc.paragraphs])
+        self.assertEqual([c.text for c in doc.tables[0].rows[1].cells],['X','1,25PPteste'])
         self.assertIn('Projetoteste',[p.text for p in doc.paragraphs])
+    def test_word_families_and_original_names_without_renumbering(self):
+        rows=generate(example_project()).combinations
+        chosen=[c for c in rows if c.family=='ELUN'][2::4]
+        chosen += [c for c in rows if c.family=='ELSF'][2::4]
+        data=combinations_docx(chosen,'Projeto teste')
+        doc=Document(BytesIO(data))
+        self.assertEqual(len(doc.tables),2)
+        actual=[]
+        for table in doc.tables:
+            actual += [tuple(cell.text for cell in row.cells) for row in table.rows[1:]]
+        self.assertEqual(actual,[(c.name,combination_expression(c)) for c in chosen])
+        for table in doc.tables:
+            self.assertEqual(table._tbl.getnext().tag.rsplit('}',1)[-1], 'p')
+        self.assertFalse(doc._element.xpath('.//w:pageBreakBefore'))
+
     def test_empty_exports(self):
         self.assertEqual(robot_tsv([]),'')
         self.assertTrue(combinations_docx([]))
     def test_app_export_language_and_stale_results(self):
         at=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py'),default_timeout=30).run()
         next(b for b in at.button if b.label=='Carregar exemplo didático').click().run()
-        next(b for b in at.button if b.label=='Gerar combinações').click().run()
+        exported = []
+        def record(*args):
+            data = combinations_docx(*args)
+            exported.append(data)
+            return data
+        with patch('word_export.combinations_docx', side_effect=record) as exporter:
+            next(b for b in at.button if b.label=='Gerar combinações').click().run()
+            exporter.assert_called()
+            exported_rows=exporter.call_args.args[0]
+            doc=Document(BytesIO(exported[-1]))
+            self.assertEqual(len(doc.tables),len({c.family for c in exported_rows}))
+            actual=[(r.cells[0].text,r.cells[1].text) for t in doc.tables for r in t.rows[1:]]
+            self.assertEqual(actual,[(c.name,combination_expression(c)) for c in exported_rows])
         self.assertFalse(at.exception)
         self.assertIn('\tELU\t',at.code[0].value)
         next(r for r in at.radio if r.label=='Tipo de combinação no Robot').set_value('en').run()

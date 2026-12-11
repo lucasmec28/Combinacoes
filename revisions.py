@@ -12,6 +12,7 @@ REVISIONS = [
             'Restrições de presença e de principal de Q dispensam justificativa textual. Fatores manuais continuam exigindo fonte; a escolha de ψ efetivo mantém seu campo de critério.',
             'Incluída esta aba de histórico. Banco normativo e formatos de exportação para Robot, Excel e Word preservados.',
             'Recarga dos módulos de cálculo quando o Streamlit conservar uma revisão anterior durante a atualização do aplicativo.',
+            'Atualização do Word (11/12/2026): tabelas editáveis no padrão AGA, separadas por família, com nomes e coeficientes originais.',
             'Atualização da interface (10/12/2026): edição de caso, nome, tipo, grupo e relação na tabela; a guia 02 permanece aberta após gerar. Sem mudança nos critérios ou no JSON.',
         ],
     },
