@@ -8,7 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 
-APP_VERSION = "PY05"
+APP_VERSION = "PY06"
 SCHEMA_VERSION = 2
 FAMILIES = {
     "ELUN": "ELU normal", "ELUE": "ELU especial", "ELUC": "ELU construção",

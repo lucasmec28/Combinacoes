@@ -167,7 +167,7 @@ class PY04InterfaceTests(unittest.TestCase):
             del engine.active_variable_group_count
             at=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py'),default_timeout=30).run()
             self.assertFalse(at.exception)
-            self.assertEqual(engine.APP_VERSION,'PY05')
+            self.assertEqual(engine.APP_VERSION,'PY06')
             next(b for b in at.button if b.label=='Carregar exemplo didático').click().run()
             next(b for b in at.button if b.label=='Gerar combinações').click().run()
             self.assertFalse(at.exception);self.assertFalse(at.error)
@@ -182,7 +182,7 @@ class PY04InterfaceTests(unittest.TestCase):
         self.assertNotIn('Prefixo dos nomes',[x.label for x in at.text_input])
         self.assertNotIn('Observações',[x.label for x in at.text_area])
         self.assertIn('Histórico de revisões',[x.label for x in at.tabs])
-        self.assertEqual(REVISIONS[0]['version'],'PY05')
+        self.assertEqual(REVISIONS[0]['version'],'PY06')
         next(s for s in at.selectbox if s.label=='Variáveis (γQ)').set_value('grouped').run()
         self.assertTrue(any('2 grupo(s)' in x.value for x in at.caption))
         # Disable the ungrouped surcharge: only the wind group remains.

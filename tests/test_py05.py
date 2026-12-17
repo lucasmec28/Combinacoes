@@ -24,10 +24,6 @@ def complete():
     p = initial()
     for label in PRESETS:
         p = add_preset(p, label)
-    sc = new_action(3)
-    sc.update(name='SC', type='OUT', profile='USO1', origin='CASO_3',
-              families=p['families'].copy())
-    p['actions'].append(sc)
     return p
 
 
@@ -58,10 +54,10 @@ class Presets(unittest.TestCase):
     def test_conflict_in_last_entry_is_atomic_even_for_inactive(self):
         p = initial()
         a = new_action(9)
-        a.update(active=False, origin='CASO_9')
+        a.update(active=False, origin='CASO_9', name='Vento Y-', type='VEN', profile='VEN')
         p['actions'].append(a)
         old = deepcopy(p)
-        with self.assertRaisesRegex(engine.InputError, '9'):
+        with self.assertRaisesRegex(engine.InputError, 'Ventos'):
             add_preset(p, 'Ventos')
         self.assertEqual(p, old)
 
@@ -78,7 +74,7 @@ class Presets(unittest.TestCase):
 
     def test_copy_draft_and_nonconsecutive_ids(self):
         p = complete()
-        source = p['actions'][2]
+        source = next(a for a in p['actions'] if a['case']==4)
         original = deepcopy(source)
         draft = copy_draft(source)
         self.assertIsNone(draft['case'])
@@ -102,17 +98,16 @@ class Interface(unittest.TestCase):
         self.button(name).click().run()
         self.assertFalse(self.at.exception)
 
-    def test_quick_buttons_preserve_case_three_and_detect_conflict(self):
-        for label in ('Ventos','CP','Temperaturas','PP'):
-            self.at.button(key='quick_'+label).click().run()
-            self.assertFalse(self.at.exception)
+    def test_quick_buttons_follow_click_order_and_block_repeats(self):
+        for name in ('+ Ventos · 1 a 4','+ CP · 5','+ Temperaturas · 6 a 7','+ PP · 8'):
+            self.click(name)
         p = self.at.session_state['project']
-        self.assertEqual(sorted(a['case'] for a in p['actions']), [1,2,4,5,6,7,8,9])
-        self.assertEqual(next(x for x in self.at.number_input if x.label=='Número do caso no Robot').value,3)
-        self.assertTrue(self.button('Gerar combinações').disabled)
-        self.at.button(key='quick_Ventos').click().run()
-        self.assertTrue(any('já cadastrados' in e.value for e in self.at.error))
-        self.assertEqual(len(self.at.session_state['project']['actions']),8)
+        self.assertEqual([a['case'] for a in p['actions']], list(range(1,9)))
+        self.assertEqual(next(x for x in self.at.number_input if x.label=='Número do caso no Robot').value,9)
+        self.assertFalse(self.button('Gerar combinações').disabled)
+        self.assertTrue(self.button('✓ Ventos · 1 a 4').disabled)
+        self.click('+ SC · 9')
+        self.assertEqual(self.at.session_state['project']['actions'][-1]['profile'], 'USO1')
 
     def test_cancel_duplicate_and_protect_previous_result(self):
         self.click('Carregar exemplo didático')
@@ -158,9 +153,8 @@ class Interface(unittest.TestCase):
         self.assertFalse(self.at.code)
         self.assertTrue(self.button('Gerar combinações').disabled)
         self.click('Novo projeto vazio')
-        next(x for x in self.at.number_input if x.label.startswith('Maior número')).set_value(8).run()
-        self.at.button(key='quick_Ventos').click().run()
-        self.assertTrue(self.at.error)
+        next(x for x in self.at.number_input if x.label.startswith('Maior número')).set_value(3).run()
+        self.assertTrue(self.button('+ Ventos · indisponível').disabled)
         self.assertFalse(self.at.session_state['project']['actions'])
 
 

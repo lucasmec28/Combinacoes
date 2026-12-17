@@ -1,19 +1,24 @@
 # Combinações ELU / ELS para Robot
 
-Aplicativo Python + Streamlit, em português, para cadastrar ações e gerar combinações com saída tabulada para o Autodesk Robot Structural Analysis. Versão PY05, preparada para GitHub e Streamlit Community Cloud.
+Aplicativo Python + Streamlit, em português, para cadastrar ações e gerar combinações com saída tabulada para o Autodesk Robot Structural Analysis. Versão PY06, preparada para GitHub e Streamlit Community Cloud.
 
-## Cadastro e conferência PY05 · 17 de dezembro de 2026
+## Cadastro e conferência PY06 · 17 de dezembro de 2026
 
-Na guia **01 · Ações**, os atalhos usam números fixos. Confira se correspondem aos casos simples do seu modelo.
+Na guia **01 · Ações**, cada atalho mostra os números que usará se for o próximo a ser acionado. A numeração começa após o maior caso cadastrado, inclusive inativo. Confira se os números correspondem ao Robot.
 
-| Atalho | Números no Robot | Ações | Grupo padrão |
+Em um projeto vazio, clicar da esquerda para a direita cria os seguintes casos.
+
+| Atalho | Casos nessa sequência | Ações | Grupo padrão |
 |---|---|---|---|
 | PP | 1 | Peso próprio de estrutura de aço (ACO) | Sem grupo |
 | CP | 2 | Elementos industrializados com adições in loco (ADI) | Sem grupo |
+| SC | 3 | Outras ações variáveis (OUT), categoria inicial USO1 | Sem grupo |
 | Temperaturas | 4, 5 | T+, T− (TEM) | 1, incompatíveis |
 | Ventos | 6, 7, 8, 9 | X+, Y+, X−, Y− (VEN) | 2, incompatíveis |
 
-O caso 3 fica disponível para cadastrar a sobrecarga e escolher a categoria de uso. Se um número estiver ocupado, o app recusa o conjunto inteiro. Se o grupo estiver ocupado, o app escolhe um grupo livre separado e o identifica na mensagem de inclusão. Para outros números, use o cadastro individual ou ajuste a tabela.
+Se já houver PP, CP e dois casos manuais de 1 a 4, **Temperaturas** cria 5 e 6. Em seguida, **Ventos** cria 7 a 10. Se adicionar os ventos primeiro, eles ocupam 5 a 8 e as temperaturas passam a 9 e 10. O cadastro individual permite preencher lacunas.
+
+Confira a categoria de uso da SC em **Parâmetros**. Se o grupo de um atalho estiver ocupado, o app escolhe outro grupo livre e o identifica na mensagem de inclusão. O atalho fica bloqueado se já houver algum caso com o mesmo nome e tipo ou se o conjunto exceder o limite informado. Para complementar um conjunto parcial, use o cadastro individual e confira o grupo e a relação.
 
 Altere caso, nome, tipo, grupo e relação na tabela. **Parâmetros** permite definir ativação, perfil ψ, fatores manuais, papéis e vínculos. **Duplicar ação** abre uma cópia temporária sem número nem nome. Informe ambos e clique em **Salvar cópia** para cadastrar. Cancelar deixa os dados originais intactos.
 
@@ -142,7 +147,7 @@ Estrutura:
 
 ## Atualizar uma instalação PY01
 
-Extraia o novo pacote e envie todos os arquivos e subpastas para a mesma raiz do repositório GitHub, substituindo os anteriores. Inclua **excel_export.py** e o novo **requirements.txt**, que acrescenta openpyxl. Envie também `.streamlit/config.toml` para atualizar o tema. Mantenha `app.py` como arquivo principal no Streamlit. Reabra seu JSON na aplicação atualizada e confira o rótulo **PY05** no menu. O banco normativo não foi alterado.
+Extraia o novo pacote e envie todos os arquivos e subpastas para a mesma raiz do repositório GitHub, substituindo os anteriores. Inclua **excel_export.py** e o novo **requirements.txt**, que acrescenta openpyxl. Envie também `.streamlit/config.toml` para atualizar o tema. Mantenha `app.py` como arquivo principal no Streamlit. Reabra seu JSON na aplicação atualizada e confira o rótulo **PY06** no menu. O banco normativo não foi alterado.
 
 Projetos carregam a identificação do banco e recusam versões diferentes. Mudanças de fatores devem ser revisadas explicitamente; não edite o identificador de um projeto antigo apenas para contornar esse controle.
 

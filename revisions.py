@@ -2,6 +2,16 @@
 
 REVISIONS = [
     {
+        'version': 'PY06',
+        'date': '17/12/2026',
+        'changes': [
+            'Incluído o atalho SC para sobrecarga com categoria inicial USO1, ajustável em Parâmetros.',
+            'Os cinco atalhos mostram os números que serão criados no próximo clique. A sequência começa após o maior caso cadastrado, inclusive inativo, e mantém as lacunas.',
+            'Inclusões, alterações, exclusões e abertura de projetos atualizam a previsão. Com quatro casos consecutivos, temperaturas ocupam 5 e 6 e os ventos adicionados em seguida ocupam 7 a 10.',
+            'Os atalhos evitam repetir ações com o mesmo nome e tipo e ficam indisponíveis se o lote inteiro não couber no limite de casos simples.',
+        ],
+    },
+    {
         'version': 'PY05',
         'date': '17/12/2026',
         'changes': [

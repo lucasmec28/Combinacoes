@@ -9,7 +9,7 @@ import engine
 
 # O processo do Streamlit pode conservar módulos da revisão anterior durante
 # a atualização dos arquivos. Recarregue também seus consumidores em conjunto.
-if (getattr(engine, 'APP_VERSION', None) != 'PY05'
+if (getattr(engine, 'APP_VERSION', None) != 'PY06'
         or any(getattr(sys.modules.get(name), 'InputError', engine.InputError) is not engine.InputError
                for name in ('action_grid', 'project_io'))):
     for module_name in ('engine', 'project_io', 'excel_export', 'word_export', 'action_grid', 'revisions'):
@@ -28,7 +28,7 @@ from word_export import combinations_docx
 from revisions import REVISIONS
 from action_grid import (PRESETS, RELATIONS, TYPE_LABELS, add_preset, apply_rows,
                          available_types, case_review, copy_draft, first_available,
-                         forced_profile, free_origin, table_rows)
+                         forced_profile, free_origin, preset_entries, registered_preset, table_rows)
 
 st.set_page_config(page_title='Combinações • Robot', page_icon='🏗️', layout='wide')
 st.markdown('''<style>
@@ -72,7 +72,7 @@ def replace_project(p):
     st.session_state.edit_index=None
     st.session_state.copy_index=None
     for name in ('result', 'action_grid_saved', 'action_grid_notice', 'saved_copy',
-                 'preset_notice'):
+                 'preset_notice', 'focus_case'):
         st.session_state.pop(name, None)
 
 
@@ -293,18 +293,23 @@ with tab_actions:
                 factor_record(candidate,a)
                 p['actions'] = candidate['actions']
                 sync_global_families(p)
+                st.session_state.focus_case = idx if editing else len(p['actions']) - 1
                 if copying:
                     st.session_state.saved_copy = a['case']
                 change_mode()
             except InputError as exc:st.error(str(exc))
         cancel_label = 'Cancelar parâmetros' if editing else 'Cancelar cópia' if copying else 'Limpar formulário'
         if draft and st.button(cancel_label):
+            if busy:
+                st.session_state.focus_case = idx if editing else source_idx
             change_mode()
     with left:
         if p['actions']:
             if busy:
                 st.caption('Salve ou cancele o formulário para voltar à tabela.')
             else:
+                if (focus := st.session_state.pop('focus_case', None)) is not None:
+                    st.session_state[f'select_{rev}'] = focus
                 selected = st.selectbox('Ação selecionada', range(len(p['actions'])),
                     format_func=lambda i:f"{p['actions'][i]['case']} · {p['actions'][i]['name']}",
                     key=f'select_{rev}')
@@ -326,15 +331,36 @@ with tab_actions:
 
 unfinished = grid_dirty or draft
 with shortcuts:
-    cols = st.columns(4)
-    for col, (label, (_, _, entries)) in zip(cols, PRESETS.items()):
-        case_ids = [num for num, name in entries]
-        numbers = str(case_ids[0]) if len(entries)==1 else f'{case_ids[0]} a {case_ids[-1]}'
+    cols = st.columns([1,1,1,1.7,1.5])
+    for col, label in zip(cols, PRESETS):
+        existing = registered_preset(p['actions'], label)
+        if existing:
+            ids = sorted(existing)
+            details = ' · '.join(f'{n} {existing[n]}' for n in ids)
+            if set(existing.values()) != set(PRESETS[label][2]):
+                title = f'{label} · parcial'
+            else:
+                numbers = str(ids[0]) if len(ids) == 1 else (
+                    f'{ids[0]} a {ids[-1]}' if ids[-1] - ids[0] + 1 == len(ids) else 'cadastrado')
+                title = f'✓ {label} · {numbers}'
+            col.button(title, width='stretch', disabled=True,
+                       help=f'No cadastro · {details}. Use a tabela ou o cadastro individual para complementar.')
+            continue
+        try:
+            entries = preset_entries(p, label, limit)
+        except InputError as exc:
+            col.button(f'+ {label} · indisponível', width='stretch', disabled=True, help=str(exc))
+            continue
+        start, end = entries[0][0], entries[-1][0]
+        numbers = str(start) if start == end else f'{start} a {end}'
         details = ' · '.join(f'{num} {name}' for num, name in entries)
+        if label == 'SC':
+            details += ' · Outras ações variáveis (USO1). Confira a categoria de uso em Parâmetros.'
         if col.button(f'+ {label} · {numbers}', width='stretch', disabled=unfinished,
-                      help=details, key=f'quick_{label}') and not unfinished:
+                      help=details, key=f'quick_{label}_{rev}_{st.session_state.edit_revision}') and not unfinished:
             try:
                 candidate = add_preset(p, label, limit)
+                st.session_state.focus_case = len(p['actions'])
                 p['actions'] = candidate['actions']
                 group = p['actions'][-1]['group']
                 suffix = f' · Grupo {group} de ações incompatíveis' if group else ''
@@ -342,7 +368,8 @@ with shortcuts:
                 change_mode()
             except InputError as exc:
                 st.error(str(exc))
-    st.caption('PP de aço · CP de industrializados com adições in loco · T+ e T− · Ventos X+, Y+, X− e Y−. O caso 3 fica livre para a sobrecarga.')
+    st.caption('Cada botão mostra os casos que criará se você clicar agora. A sequência começa após o maior número cadastrado.')
+    st.caption('PP de aço · CP de industrializados com adições in loco · SC de uso sem concentração de pessoas ou equipamentos (USO1) · T+ e T− · Ventos X+, Y+, X− e Y−.')
 project_download.download_button('Baixar projeto JSON', dump_project(p), 'projeto_combinacoes.json',
                                  'application/json', on_click='ignore', disabled=unfinished)
 with tab_result:
@@ -442,7 +469,7 @@ with tab_help:
     st.subheader('Do cadastro ao Robot')
     st.markdown('''1. Escolha a norma e as famílias de combinação no menu lateral. Essa seleção vale para todas as ações; ações excepcionais participam apenas de ELU excepcional.
 2. Selecione como aplicar γ. **Por tipo** usa os coeficientes específicos de aço, carga permanente, vento etc. **γ comum para as variáveis** só usa a linha de ações agrupadas quando há 2 ou mais grupos de variáveis ativas; com um grupo, usa os fatores próprios. Isso não significa considerar ações truncadas.
-3. Use os quatro atalhos de **01 · Ações** se os números coincidirem com o modelo. PP de aço ocupa 1, CP de industrializados com adições in loco ocupa 2, temperaturas ocupam 4 e 5 e ventos ocupam 6 a 9, na ordem X+, Y+, X− e Y−. A sobrecarga pode ser cadastrada no 3 conforme o uso. Se houver conflito, o lote inteiro fica de fora. Se preencher o maior número de caso simples, ações ativas acima do limite bloqueiam a geração.
+3. Os cinco atalhos da guia **01 · Ações** usam números consecutivos após o maior caso cadastrado, inclusive inativo. Se já houver os casos 1 a 4, **Temperaturas** cria 5 e 6. Em seguida, **Ventos** cria 7 a 10, na ordem X+, Y+, X− e Y−. Se escolher ventos primeiro, eles ocupam 5 a 8. As lacunas ficam disponíveis para preenchimento manual. O atalho **SC** usa a categoria USO1. Ajuste a categoria em **Parâmetros** conforme o uso. Se informar o maior número de caso simples no Robot, o app bloqueia lotes acima desse limite.
 
    Cadastre cada carregamento com o **mesmo número do caso no Robot** e um nome. Se a sobrecarga é o caso 4 no Robot, cadastre 4 aqui, mesmo que seja a terceira linha da lista. Para alterar casos já cadastrados, edite as células e salve as alterações da tabela. Use **Parâmetros** para categoria ψ, fatores manuais e vínculos. Em **Duplicar ação**, indique o número real e o nome e clique em **Salvar cópia**. Cancelar não altera o cadastro.
 4. Para quatro ventos alternativos, use quatro casos com o mesmo grupo e relação **Incompatíveis**. Deixe o vínculo avançado desmarcado: ele serve para partes inseparáveis de uma única ação física.

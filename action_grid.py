@@ -12,14 +12,45 @@ TYPE_LABELS = {None: '—', 'CUSTOM': 'Personalizada', **{k: v['label'] for k, v
 TYPE_CODES = {label: code for code, label in TYPE_LABELS.items()}
 RELATION_CODES = {label: code for code, label in RELATIONS.items()}
 
-# Números explícitos. Uma lacuna na numeração do Robot pode ser intencional.
+# Tipo, grupo preferencial e ordem dos casos dentro de cada atalho.
 PRESETS = {
-    'PP': ('ACO', None, ((1, 'PP'),)),
-    'CP': ('ADI', None, ((2, 'CP'),)),
-    'Temperaturas': ('TEM', 1, ((4, 'T+'), (5, 'T-'))),
-    'Ventos': ('VEN', 2, ((6, 'Vento X+'), (7, 'Vento Y+'),
-                         (8, 'Vento X-'), (9, 'Vento Y-'))),
+    'PP': ('ACO', None, ('PP',)),
+    'CP': ('ADI', None, ('CP',)),
+    'SC': ('OUT', None, ('SC',)),
+    'Temperaturas': ('TEM', 1, ('T+', 'T-')),
+    'Ventos': ('VEN', 2, ('Vento X+', 'Vento Y+', 'Vento X-', 'Vento Y-')),
 }
+
+MAX_CASE = 2_147_483_646
+
+
+def preset_entries(project, label, last_simple=None):
+    """Mesma prévia para o botão e para a escrita. Preserva lacunas e casos inativos."""
+    kind, _, names = PRESETS[label]
+    actions = project['actions']
+    start = max((a['case'] for a in actions), default=0) + 1
+    end = start + len(names) - 1
+    if len(actions) + len(names) > MAX_ACTIONS:
+        raise InputError(f'O conjunto ultrapassa o limite de {MAX_ACTIONS} ações.')
+    if end > MAX_CASE:
+        raise InputError('A sequência excede o maior número de caso permitido.')
+    if last_simple is not None and end > last_simple:
+        raise InputError(f'O conjunto chegaria ao caso {end}, acima do limite informado ({last_simple}).')
+    if project['standard'] and (project['standard'], kind) not in GAMMA:
+        raise InputError('Tipo indisponível na norma selecionada.')
+    return tuple(enumerate(names, start=start))
+
+
+def registered_preset(actions, label):
+    """Identifica um atalho já cadastrado, inclusive após renumeração manual."""
+    kind, _, names = PRESETS[label]
+    labels = {name.casefold(): name for name in names}
+    matches = {}
+    for a in actions:
+        name = a['name'].strip().casefold().replace('−', '-')
+        if a['type'] == kind and name in labels:
+            matches[a['case']] = labels[name]
+    return matches
 
 
 def free_origin(case, actions):
@@ -32,18 +63,11 @@ def free_origin(case, actions):
 
 def add_preset(project, label, last_simple=None):
     """Inclui o conjunto inteiro ou mantém o projeto original intacto."""
-    kind, group, entries = PRESETS[label]
+    kind, group, _ = PRESETS[label]
     actions = project['actions']
-    used = {a['case'] for a in actions}
-    occupied = [str(n) for n, _ in entries if n in used]
-    if occupied:
-        raise InputError('Números já cadastrados: ' + ', '.join(occupied) + '. Nenhum caso foi incluído.')
-    if len(actions) + len(entries) > MAX_ACTIONS:
-        raise InputError(f'O conjunto ultrapassa o limite de {MAX_ACTIONS} ações.')
-    if last_simple is not None and any(n > last_simple for n, _ in entries):
-        raise InputError(f'O conjunto ultrapassa o último caso simples informado ({last_simple}).')
-    if project['standard'] and (project['standard'], kind) not in GAMMA:
-        raise InputError('Tipo indisponível na norma selecionada.')
+    if registered_preset(actions, label):
+        raise InputError(f'{label} já consta no cadastro. Confira os casos existentes antes de incluir outros.')
+    entries = preset_entries(project, label, last_simple)
     groups = {a['group'] for a in actions}
     if group is not None and group in groups:
         # Não misturar o lote com outro grupo, nem ocupar o grupo do outro atalho.
@@ -51,9 +75,10 @@ def add_preset(project, label, last_simple=None):
         while group in groups:
             group += 1
     candidate = deepcopy(project)
+    profile = 'USO1' if label == 'SC' else forced_profile(project['standard'], kind)
     for case, name in entries:
         action = new_action(case)
-        action.update(name=name, type=kind, profile=forced_profile(project['standard'], kind),
+        action.update(name=name, type=kind, profile=profile,
                       group=group, compatibility='exclusive' if group else None,
                       origin=free_origin(case, candidate['actions']))
         candidate['actions'].append(action)
