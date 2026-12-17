@@ -2,6 +2,18 @@
 
 REVISIONS = [
     {
+        'version': 'PY05',
+        'date': '17/12/2026',
+        'changes': [
+            'Quatro atalhos cadastram PP de aço (1), CP de industrializados com adições in loco (2), T+ e T− (4 e 5) e ventos X+, Y+, X− e Y− (6 a 9). O caso 3 fica disponível para a sobrecarga.',
+            'Temperaturas e ventos usam grupos de incompatibilidade distintos. Um número ocupado impede a inclusão do lote inteiro. O formulário de nova ação sugere o primeiro número livre.',
+            'Uma cópia só entra no cadastro após informar o número do Robot, dar um nome e salvar. Cancelar descarta o rascunho.',
+            'Caso, nome, tipo, grupo e relação são editados na tabela. Parâmetros reúne fatores, ativação e vínculos.',
+            'Alterações pendentes impedem a geração e ocultam saídas antigas. A guia 02 destaca lacunas e nomes de cópia, inclusive em projetos antigos.',
+            'O maior número de caso simples pode ser informado para bloquear referências acima desse limite. Mantidos os critérios de cálculo e os formatos de arquivos.',
+        ],
+    },
+    {
         'version': 'PY04',
         'date': '11/11/2026',
         'changes': [

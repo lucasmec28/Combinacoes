@@ -1,14 +1,68 @@
 """Adaptador da tabela editável. Não altera critérios do gerador."""
 from copy import deepcopy
 import math
+import re
 from numbers import Real
 
-from engine import GAMMA, TYPES, InputError, action_nature, positive_int, sync_global_families
+from engine import (GAMMA, TYPES, MAX_ACTIONS, InputError, action_nature, new_action,
+                    positive_int, sync_global_families)
 
 RELATIONS = {None: '—', 'compatible': 'Compatíveis', 'exclusive': 'Incompatíveis'}
 TYPE_LABELS = {None: '—', 'CUSTOM': 'Personalizada', **{k: v['label'] for k, v in TYPES.items()}}
 TYPE_CODES = {label: code for code, label in TYPE_LABELS.items()}
 RELATION_CODES = {label: code for code, label in RELATIONS.items()}
+
+# Números explícitos. Uma lacuna na numeração do Robot pode ser intencional.
+PRESETS = {
+    'PP': ('ACO', None, ((1, 'PP'),)),
+    'CP': ('ADI', None, ((2, 'CP'),)),
+    'Temperaturas': ('TEM', 1, ((4, 'T+'), (5, 'T-'))),
+    'Ventos': ('VEN', 2, ((6, 'Vento X+'), (7, 'Vento Y+'),
+                         (8, 'Vento X-'), (9, 'Vento Y-'))),
+}
+
+
+def free_origin(case, actions):
+    origin = f'CASO_{case}'
+    used = {a['origin'] for a in actions}
+    while origin in used:
+        origin += '_'
+    return origin
+
+
+def add_preset(project, label, last_simple=None):
+    """Inclui o conjunto inteiro ou mantém o projeto original intacto."""
+    kind, group, entries = PRESETS[label]
+    actions = project['actions']
+    used = {a['case'] for a in actions}
+    occupied = [str(n) for n, _ in entries if n in used]
+    if occupied:
+        raise InputError('Números já cadastrados: ' + ', '.join(occupied) + '. Nenhum caso foi incluído.')
+    if len(actions) + len(entries) > MAX_ACTIONS:
+        raise InputError(f'O conjunto ultrapassa o limite de {MAX_ACTIONS} ações.')
+    if last_simple is not None and any(n > last_simple for n, _ in entries):
+        raise InputError(f'O conjunto ultrapassa o último caso simples informado ({last_simple}).')
+    if project['standard'] and (project['standard'], kind) not in GAMMA:
+        raise InputError('Tipo indisponível na norma selecionada.')
+    groups = {a['group'] for a in actions}
+    if group is not None and group in groups:
+        # Não misturar o lote com outro grupo, nem ocupar o grupo do outro atalho.
+        group = 3
+        while group in groups:
+            group += 1
+    candidate = deepcopy(project)
+    for case, name in entries:
+        action = new_action(case)
+        action.update(name=name, type=kind, profile=forced_profile(project['standard'], kind),
+                      group=group, compatibility='exclusive' if group else None,
+                      origin=free_origin(case, candidate['actions']))
+        candidate['actions'].append(action)
+    return sync_global_families(candidate)
+
+
+def first_available(actions):
+    used = {a['case'] for a in actions}
+    return next(n for n in range(1, len(used) + 2) if n not in used)
 
 
 def available_types(project):
@@ -65,7 +119,7 @@ def apply_rows(project, rows):
         changed_kind = kind != a['type']
         if changed_kind:
             if kind == 'CUSTOM':
-                raise InputError(f'Caso {case}: use Editar ação para informar os fatores personalizados.')
+                raise InputError(f'Caso {case}: use Parâmetros para informar os fatores personalizados.')
             if (standard, kind) not in GAMMA:
                 raise InputError(f'Caso {case}: escolha um tipo disponível na norma atual.')
             a.update(type=kind, custom=None, profile=forced_profile(standard, kind))
@@ -95,3 +149,25 @@ def apply_rows(project, rows):
                 raise InputError(f'O grupo {group} mistura compatíveis e incompatíveis.')
             relations[group] = a['compatibility']
     return sync_global_families(candidate), pending
+
+
+def copy_draft(source):
+    """Uma cópia não tem número, nome nem vínculo implícito com a ação original."""
+    draft = deepcopy(source)
+    draft.update(case=None, name='', origin='')
+    return draft
+
+
+def case_review(actions, last_simple=None):
+    """Não presume numeração contínua nem cria sequências do tamanho do maior ID."""
+    active = sorted((a for a in actions if a['active']), key=lambda a: a['case'])
+    cases = sorted({a['case'] for a in actions})
+    gaps = []
+    for left, right in zip(cases, cases[1:]):
+        if right == left + 2:
+            gaps.append(str(left + 1))
+        elif right > left + 2:
+            gaps.append(f'{left + 1}–{right - 1}')
+    copies = [str(a['case']) for a in active if re.search(r'\(c[óo]pia\)', a['name'], re.I)]
+    outside = [str(a['case']) for a in active if last_simple is not None and a['case'] > last_simple]
+    return gaps, copies, outside

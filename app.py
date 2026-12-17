@@ -4,12 +4,15 @@ import json
 import pandas as pd
 import streamlit as st
 import importlib
+import sys
 import engine
 
 # O processo do Streamlit pode conservar módulos da revisão anterior durante
 # a atualização dos arquivos. Recarregue também seus consumidores em conjunto.
-if getattr(engine, 'APP_VERSION', None) != 'PY04':
-    for module_name in ('engine', 'project_io', 'excel_export', 'word_export'):
+if (getattr(engine, 'APP_VERSION', None) != 'PY05'
+        or any(getattr(sys.modules.get(name), 'InputError', engine.InputError) is not engine.InputError
+               for name in ('action_grid', 'project_io'))):
+    for module_name in ('engine', 'project_io', 'excel_export', 'word_export', 'action_grid', 'revisions'):
         importlib.reload(importlib.import_module(module_name))
 
 from engine import (BANK, BANK_HASH, TYPES, PROFILES, GAMMA, PSI, FAMILIES, RULES,
@@ -23,7 +26,9 @@ if getattr(word_export, 'WORD_LAYOUT', None) != 'native-tables-2':
     importlib.reload(word_export)
 from word_export import combinations_docx
 from revisions import REVISIONS
-from action_grid import available_types, table_rows, apply_rows, forced_profile, RELATIONS
+from action_grid import (PRESETS, RELATIONS, TYPE_LABELS, add_preset, apply_rows,
+                         available_types, case_review, copy_draft, first_available,
+                         forced_profile, free_origin, table_rows)
 
 st.set_page_config(page_title='Combinações • Robot', page_icon='🏗️', layout='wide')
 st.markdown('''<style>
@@ -47,15 +52,28 @@ if 'project' not in st.session_state:
     st.session_state.project=new_project()
     st.session_state.revision=0
     st.session_state.edit_revision=0
-    st.session_state.edit_index=None
+st.session_state.setdefault('project_id', 0)
+st.session_state.setdefault('copy_index', None)
+st.session_state.setdefault('edit_index', None)
+
+
+def change_mode(*, parameters=None, duplicate=None):
+    st.session_state.edit_index = parameters
+    st.session_state.copy_index = duplicate
+    st.session_state.edit_revision += 1
+    st.rerun()
 
 
 def replace_project(p):
     st.session_state.project=deepcopy(p)
+    st.session_state.project_id += 1
     st.session_state.revision+=1
     st.session_state.edit_revision+=1
     st.session_state.edit_index=None
-    st.session_state.pop('result',None)
+    st.session_state.copy_index=None
+    for name in ('result', 'action_grid_saved', 'action_grid_notice', 'saved_copy',
+                 'preset_notice'):
+        st.session_state.pop(name, None)
 
 
 def pick(label, options, value, key, labels=None, help=None):
@@ -105,10 +123,10 @@ with st.sidebar:
         if st.button('Abrir arquivo',disabled=uploaded is None):
             try:
                 replace_project(load_project(uploaded.getvalue()))
-                st.session_state.import_notice='Projeto aberto. As famílias do menu lateral se aplicam a todas as ações. Números, grupos, vínculos e fatores cadastrados foram preservados. Os resultados serão recalculados com os critérios PY04 descritos no Histórico de revisões; os nomes usam família e sequência, sem prefixo.'
+                st.session_state.import_notice='Projeto aberto. As famílias do menu lateral se aplicam a todas as ações. Números, grupos, vínculos e fatores cadastrados foram preservados. Confira a numeração na guia 02 antes de gerar.'
                 st.rerun()
             except InputError as exc: st.error(str(exc))
-        st.download_button('Baixar projeto JSON',dump_project(p),'projeto_combinacoes.json','application/json',on_click='ignore')
+        project_download = st.empty()
         st.caption('Abrir um arquivo ou exemplo substitui as entradas da sessão. Baixe o projeto antes, se quiser preservá-lo.')
         if st.button('Carregar exemplo didático'):
             replace_project(example_project());st.rerun()
@@ -124,76 +142,86 @@ if p['name'].startswith('Exemplo didático'):
 tab_actions,tab_result,tab_bank,tab_help,tab_history=st.tabs(
     ['01 · Ações','02 · Gerar e copiar','03 · Fatores e critérios','Como usar','Histórico de revisões'],
     key='primary_tab', on_change='rerun')
+idx = st.session_state.edit_index
+source_idx = st.session_state.copy_index
+editing = idx is not None
+copying = source_idx is not None
+busy = editing or copying
+grid_dirty = False
 with tab_actions:
     st.subheader('Casos de carregamento')
+    shortcuts = st.container()
+    limit = st.number_input('Maior número de caso simples no Robot (opcional)', 1, 2147483646,
+                            value=None, placeholder='Exemplo: 9', key=f'robot_case_limit_{st.session_state.project_id}',
+                            help='Informe o maior número real, mesmo com lacunas. O limite vale para esta sessão e é limpo ao abrir outro projeto.')
+    if notice := st.session_state.pop('preset_notice', None):
+        st.success(notice)
     if p['actions']:
         if pending := st.session_state.pop('action_grid_notice', None):
-            cases=', '.join(map(str,pending))
-            st.warning(f'Tabela salva. Antes de gerar, use Editar ação para definir a categoria ψ nos casos: {cases}.')
+            st.warning('Tabela salva. Defina a categoria ψ em Parâmetros nos casos ' + ', '.join(map(str, pending)) + '.')
         elif st.session_state.pop('action_grid_saved', False):
             st.success('Tabela salva.')
-        st.caption('Edite Caso, Nome e Grupo diretamente. Tipo e Relação têm listas. Clique em Salvar alterações da tabela antes de gerar.')
-        with st.form('action_grid_form'):
-            summary=pd.DataFrame(table_rows(p))
-            summary['Grupo']=summary['Grupo'].astype('Int64')
-            edited=st.data_editor(
-                summary, hide_index=True, width='stretch', num_rows='fixed',
-                disabled=['Ativo','Famílias'],
-                column_config={
-                    'Caso':st.column_config.NumberColumn(min_value=1,max_value=2147483646,step=1,format='%d',required=True),
-                    'Nome':st.column_config.TextColumn(required=True),
-                    'Tipo':st.column_config.SelectboxColumn(options=available_types(p),required=True),
-                    'Grupo':st.column_config.NumberColumn(min_value=0,max_value=2147483646,step=1,format='%d',help='Vazio ou 0 = sem grupo.'),
-                    'Relação':st.column_config.SelectboxColumn(options=list(RELATIONS.values()),required=True),
-                },
-                key=f"action_grid_{rev}_{st.session_state.edit_revision}_{p['standard']}",
-            )
-            if st.form_submit_button('Salvar alterações da tabela'):
+        if saved_copy := st.session_state.pop('saved_copy', None):
+            st.success(f'Cópia cadastrada no caso {saved_copy}.')
+        st.caption('Altere caso, nome, tipo, grupo e relação na tabela. Salve as alterações antes de gerar.')
+        summary = pd.DataFrame(table_rows(p))
+        summary['Grupo'] = summary['Grupo'].astype('Int64')
+        edited = st.data_editor(
+            summary, hide_index=True, width='stretch', num_rows='fixed',
+            disabled=True if busy else ['Ativo','Famílias'],
+            column_config={
+                'Caso':st.column_config.NumberColumn(min_value=1,max_value=2147483646,step=1,format='%d',required=True),
+                'Nome':st.column_config.TextColumn(required=True),
+                'Tipo':st.column_config.SelectboxColumn(options=available_types(p),required=True),
+                'Grupo':st.column_config.NumberColumn(min_value=0,max_value=2147483646,step=1,format='%d',help='Vazio ou 0 = sem grupo.'),
+                'Relação':st.column_config.SelectboxColumn(options=list(RELATIONS.values()),required=True),
+            },
+            key=f"action_grid_{rev}_{st.session_state.edit_revision}",
+        )
+        grid_dirty = not edited.equals(summary)
+        if grid_dirty:
+            st.warning('Há alterações na tabela. Salve ou descarte antes de continuar.')
+            save_grid, discard_grid, _ = st.columns([2,2,4])
+            if save_grid.button('Salvar alterações da tabela', type='primary'):
                 try:
-                    candidate,pending=apply_rows(p,edited.astype(object).where(pd.notna(edited),None).to_dict('records'))
-                    if candidate != p:
-                        p['actions']=candidate['actions']
-                        st.session_state.edit_index=None
-                        st.session_state.edit_revision+=1
-                        if pending:
-                            st.session_state.action_grid_notice=pending
-                        else:
-                            st.session_state.action_grid_saved=True
-                        st.rerun()
+                    records = edited.astype(object).where(pd.notna(edited), None).to_dict('records')
+                    candidate, pending = apply_rows(p, records)
+                    p['actions'] = candidate['actions']
+                    if pending:
+                        st.session_state.action_grid_notice = pending
                     else:
-                        st.caption('Sem alterações para salvar.')
+                        st.session_state.action_grid_saved = True
+                    change_mode()
                 except InputError as exc:
                     st.error(str(exc))
-    left,right=st.columns([1,1],gap='large')
-    with left:
-        if p['actions']:
-            selected=st.selectbox('Escolha uma ação para editar',range(len(p['actions'])),format_func=lambda i:f"{p['actions'][i]['case']} · {p['actions'][i]['name']}",key=f'select_{rev}')
-            b1,b2,b3=st.columns(3)
-            if b1.button('Editar ação'):
-                st.session_state.edit_index=selected;st.session_state.edit_revision+=1;st.rerun()
-            if b2.button('Duplicar ação'):
-                a=deepcopy(p['actions'][selected]);a['case']=max(x['case'] for x in p['actions'])+1
-                a['name']+=' (cópia)';a['origin']=f"CASO_{a['case']}"
-                while a['origin'] in {x['origin'] for x in p['actions']}:a['origin']+='_'
-                p['actions'].append(a)
-                st.session_state.edit_index=len(p['actions'])-1;st.session_state.edit_revision+=1;st.rerun()
-            if b3.button('Excluir ação'):
-                p['actions'].pop(selected);st.session_state.edit_index=None;st.session_state.edit_revision+=1
-                st.session_state.revision+=1;st.rerun()
-        else: st.info('Comece pelo cadastro ao lado ou carregue o exemplo no menu lateral.')
-        st.caption('Para ventos alternativos, use o mesmo número de grupo e marque Incompatíveis. Grupos compatíveis permitem a presença conjunta, sem obrigá-la.')
+            if discard_grid.button('Descartar alterações'):
+                change_mode()
+    left, right = st.columns([1,1], gap='large')
     with right:
-        idx=st.session_state.edit_index
-        editing=idx is not None and idx<len(p['actions'])
-        base=deepcopy(p['actions'][idx]) if editing else new_action(max((a['case'] for a in p['actions']),default=0)+1)
-        key=f'a_{rev}_{st.session_state.edit_revision}'
-        st.subheader('Editar ação' if editing else 'Adicionar ação')
+        if copying:
+            source = p['actions'][source_idx]
+            base = copy_draft(source)
+            st.subheader('Nova cópia')
+            st.info(f"Origem · {source['case']} · {source['name']}. Informe o número real no Robot e um novo nome. A cópia só entra no cadastro ao salvar.")
+        elif editing:
+            base = deepcopy(p['actions'][idx])
+            st.subheader(f"Parâmetros do caso {base['case']}")
+            st.write(base['name'], '·', TYPE_LABELS[base['type']])
+            st.caption('Para alterar os dados da tabela, salve ou cancele os parâmetros primeiro.')
+        else:
+            base = new_action(first_available(p['actions']))
+            st.subheader('Adicionar ação')
+        key=f'a_{rev}_{st.session_state.edit_revision}_'
         a=deepcopy(base)
-        c1,c2=st.columns([1,2])
-        a['case']=c1.number_input('Número do caso no Robot',1,2147483646,int(base['case']),key=key+'case',help='Use o número real do caso no Robot. Ele não precisa seguir a ordem das linhas deste cadastro.')
-        a['name']=c2.text_input('Nome do carregamento',base['name'],key=key+'name')
-        available=[code for code in TYPES if (p['standard'],code) in GAMMA]+['CUSTOM']
-        a['type']=pick('Tipo de carregamento',available,base['type'],key+'type',{**{k:v['label'] for k,v in TYPES.items()},'CUSTOM':'Personalizada — fatores informados pelo calculista'})
+        if not editing:
+            c1,c2=st.columns([1,2])
+            a['case']=c1.number_input('Número do caso no Robot',1,2147483646,value=base['case'],key=key+'case',placeholder='Nº no Robot',help='Informe um caso simples existente no Robot. A posição na tabela não define o número.')
+            a['name']=c2.text_input('Nome do carregamento',base['name'],key=key+'name')
+            available=[code for code in TYPES if (p['standard'],code) in GAMMA]+['CUSTOM']
+            a['type']=pick('Tipo de carregamento',available,base['type'],key+'type',{**{k:v['label'] for k,v in TYPES.items()},'CUSTOM':'Personalizada — fatores informados pelo calculista'})
+        elif base['type'] != 'CUSTOM' and st.checkbox('Usar fatores personalizados',key=key+'manual'):
+            a['type']='CUSTOM'
+            a['profile']=None
         nature=TYPES.get(a['type'],{}).get('nature')
         if a['type']=='CUSTOM':
             st.warning('Fatores manuais: informe a fonte e vincule à norma selecionada. Não serão apresentados como valores do banco normativo.')
@@ -226,7 +254,7 @@ with tab_actions:
             a['group']=None;a['compatibility']=None
             a['g_effect']=pick('Ponderações a considerar',['both','unfavorable','favorable'],base['g_effect'],key+'effect',{'both':'Favorável e desfavorável','unfavorable':'Somente desfavorável','favorable':'Somente favorável'})
             st.caption('Escolha conforme o efeito que você está verificando.')
-        if nature in ('Q','E'):
+        if nature in ('Q','E') and not editing:
             group=st.number_input('Grupo de compatibilidade (0 = sem grupo)',0,2147483646,int(base['group'] or 0),key=key+'group')
             a['group']=group or None
             a['compatibility']=pick('Relação dentro do grupo',['compatible','exclusive'],base['compatibility'],key+'relation',{'compatible':'Compatíveis — podem coexistir','exclusive':'Incompatíveis — uma origem por vez'}) if group else None
@@ -246,11 +274,15 @@ with tab_actions:
                 a['origin']=next((x['origin'] for x in peers if x['case']==target),'')
                 st.caption('Os casos vinculados precisam ter os mesmos controles, grupo e fatores. Diferenças serão indicadas na geração.')
             else:
-                a['origin']=base['origin'] if base['origin'] and not matching else f"CASO_{a['case']}"
-                used={x['origin'] for x in peers}
-                while a['origin'] in used:a['origin']+='_' 
-        if st.button('Salvar ação' if editing else 'Adicionar ao cadastro',type='primary'):
+                a['origin']=base['origin'] if base['origin'] and not matching else free_origin(a['case'], p['actions'])
+        adding = not busy and (a['case'] != base['case'] or a['name'] or a['type'] or not a['active'])
+        draft = bool(busy or adding)
+        save_label = 'Salvar parâmetros' if editing else 'Salvar cópia' if copying else 'Adicionar ao cadastro'
+        if st.button(save_label, type='primary', disabled=grid_dirty) and not grid_dirty:
             try:
+                if a['case'] is None:raise InputError('Informe o número do caso simples no Robot.')
+                if not editing and limit is not None and a['case'] > limit:
+                    raise InputError(f'O número supera o último caso simples informado ({limit}).')
                 if not a['name'].strip():raise InputError('Preencha o nome do carregamento.')
                 if not a['origin'].strip():raise InputError('Selecione o caso ao qual vincular ou desmarque o vínculo avançado.')
                 if any(x['case']==a['case'] for i,x in enumerate(p['actions']) if not editing or i!=idx):raise InputError('Este número de caso já está cadastrado.')
@@ -259,26 +291,93 @@ with tab_actions:
                 if editing:candidate['actions'][idx]=a
                 else:candidate['actions'].append(a)
                 factor_record(candidate,a)
-                if editing:p['actions'][idx]=a
-                else:p['actions'].append(a)
+                p['actions'] = candidate['actions']
                 sync_global_families(p)
-                st.session_state.edit_index=None;st.session_state.edit_revision+=1;st.rerun()
+                if copying:
+                    st.session_state.saved_copy = a['case']
+                change_mode()
             except InputError as exc:st.error(str(exc))
-        if editing and st.button('Cancelar edição'):
-            st.session_state.edit_index=None;st.session_state.edit_revision+=1;st.rerun()
-        st.caption('Alterações do formulário entram no projeto somente ao salvar a ação.')
+        cancel_label = 'Cancelar parâmetros' if editing else 'Cancelar cópia' if copying else 'Limpar formulário'
+        if draft and st.button(cancel_label):
+            change_mode()
+    with left:
+        if p['actions']:
+            if busy:
+                st.caption('Salve ou cancele o formulário para voltar à tabela.')
+            else:
+                selected = st.selectbox('Ação selecionada', range(len(p['actions'])),
+                    format_func=lambda i:f"{p['actions'][i]['case']} · {p['actions'][i]['name']}",
+                    key=f'select_{rev}')
+                locked = grid_dirty or draft
+                b1,b2,b3=st.columns(3)
+                if b1.button('Parâmetros', disabled=locked, help='Categoria ψ, fatores, ativação e vínculos') and not locked:
+                    change_mode(parameters=selected)
+                if b2.button('Duplicar ação', disabled=locked) and not locked:
+                    change_mode(duplicate=selected)
+                if b3.button('Excluir ação', disabled=locked) and not locked:
+                    p['actions'].pop(selected)
+                    st.session_state.revision+=1
+                    change_mode()
+                if draft:
+                    st.info('Conclua ou limpe o novo carregamento antes de selecionar outra ação.')
+        else:
+            st.info('Comece pelo cadastro ao lado ou carregue o exemplo no menu lateral.')
+        st.caption('Para ventos alternativos, use o mesmo grupo e marque Incompatíveis.')
 
+unfinished = grid_dirty or draft
+with shortcuts:
+    cols = st.columns(4)
+    for col, (label, (_, _, entries)) in zip(cols, PRESETS.items()):
+        case_ids = [num for num, name in entries]
+        numbers = str(case_ids[0]) if len(entries)==1 else f'{case_ids[0]} a {case_ids[-1]}'
+        details = ' · '.join(f'{num} {name}' for num, name in entries)
+        if col.button(f'+ {label} · {numbers}', width='stretch', disabled=unfinished,
+                      help=details, key=f'quick_{label}') and not unfinished:
+            try:
+                candidate = add_preset(p, label, limit)
+                p['actions'] = candidate['actions']
+                group = p['actions'][-1]['group']
+                suffix = f' · Grupo {group} de ações incompatíveis' if group else ''
+                st.session_state.preset_notice = f'Incluído no cadastro · {details}{suffix}'
+                change_mode()
+            except InputError as exc:
+                st.error(str(exc))
+    st.caption('PP de aço · CP de industrializados com adições in loco · T+ e T− · Ventos X+, Y+, X− e Y−. O caso 3 fica livre para a sobrecarga.')
+project_download.download_button('Baixar projeto JSON', dump_project(p), 'projeto_combinacoes.json',
+                                 'application/json', on_click='ignore', disabled=unfinished)
 with tab_result:
     st.subheader('Gerar, conferir e copiar')
-    st.caption('A saída inclui Nome, Tipo de combinação (ELU/ELS ou ULS/SLS), casos numéricos e coeficientes. Os nomes seguem a família e a sequência, por exemplo ELUN_00001.')
-    if st.button('Gerar combinações',type='primary',
-                 on_click=lambda: st.session_state.update(primary_tab='02 · Gerar e copiar')):
+    if unfinished:
+        st.warning('Há alterações pendentes em 01 · Ações. Salve ou descarte antes de gerar ou baixar resultados.')
+    active_rows = sorted((r for r in table_rows(p) if r['Ativo']), key=lambda r: r['Caso'])
+    ready = not unfinished
+    if active_rows and not unfinished:
+        count = len(active_rows)
+        highest = active_rows[-1]['Caso']
+        gaps, copies, outside = case_review(p['actions'], limit)
+        with st.expander(f'Conferir numeração · {count} casos ativos · maior número {highest}',
+                         expanded=bool(gaps or copies or outside)):
+            st.caption('Compare os números com os casos simples do modelo. O app não lê o arquivo do Robot.')
+            st.dataframe(pd.DataFrame(active_rows)[['Caso','Nome','Tipo','Grupo','Relação']],
+                         hide_index=True, width='stretch', height=min(280, 40 + 35*count))
+        if gaps:
+            st.warning('Números ausentes entre os casos cadastrados: ' + ', '.join(gaps) + '. Confira se as lacunas são intencionais.')
+        if copies:
+            st.warning('Casos com nome de cópia: ' + ', '.join(copies) + '. Confira o número e o sentido de cada ação.')
+        if outside:
+            st.error(f"Acima do último caso simples informado ({limit}): " + ', '.join(outside) + '. Corrija a numeração ou o limite na guia 01.')
+            ready = False
+        elif gaps or copies:
+            ready = st.checkbox('Conferi os números no Robot e todos os casos ativos são carregamentos simples.',
+                                key=f'checked_{rev}_{fingerprint(p)}_{limit}')
+    if st.button('Gerar combinações',type='primary',disabled=not ready,
+                 on_click=lambda: st.session_state.update(primary_tab='02 · Gerar e copiar')) and ready:
         st.session_state.pop('result',None)
         try:
             with st.spinner('Validando entradas e gerando combinações…'):
                 st.session_state.result=generate(p)
         except InputError as exc:st.error(str(exc))
-    result=st.session_state.get('result')
+    result=st.session_state.get('result') if ready else None
     if result and result.signature!=fingerprint(p):
         st.warning('As entradas mudaram após a última geração. Gere novamente para liberar a cópia e os downloads.')
         result=None
@@ -313,7 +412,7 @@ with tab_result:
                 st.dataframe(pd.DataFrame(c.detail).drop(columns=['origin']).rename(columns={'case':'Caso','name':'Ação','origin':'Origem','gamma':'γ','reduction':'ψ / redução','coefficient':'Coeficiente','role':'Papel','source_gamma':'Fonte γ','source_psi':'Fonte ψ','notes':'Justificativa'}),hide_index=True,width='stretch')
                 st.caption('Quando rotas diferentes geram coeficientes idênticos, a tabela mostra a primeira rota; a lista de origens registra as alternativas equivalentes.')
         else:st.info('Selecione ao menos uma família para exportar.')
-    elif 'result' not in st.session_state:st.info('Preencha as entradas e clique em Gerar combinações. Entradas incompletas ou conflitantes serão indicadas aqui.')
+    elif ready and 'result' not in st.session_state:st.info('Preencha as entradas e clique em Gerar combinações. Entradas incompletas ou conflitantes serão indicadas aqui.')
 
 with tab_bank:
     st.subheader('Banco normativo e decisões explícitas')
@@ -343,10 +442,12 @@ with tab_help:
     st.subheader('Do cadastro ao Robot')
     st.markdown('''1. Escolha a norma e as famílias de combinação no menu lateral. Essa seleção vale para todas as ações; ações excepcionais participam apenas de ELU excepcional.
 2. Selecione como aplicar γ. **Por tipo** usa os coeficientes específicos de aço, carga permanente, vento etc. **γ comum para as variáveis** só usa a linha de ações agrupadas quando há 2 ou mais grupos de variáveis ativas; com um grupo, usa os fatores próprios. Isso não significa considerar ações truncadas.
-3. Cadastre cada carregamento com o **mesmo número do caso no Robot** e um nome. Se a sobrecarga é o caso 4 no Robot, cadastre 4 aqui, mesmo que seja a terceira linha da lista. Para alterar casos já cadastrados, edite as células e salve as alterações da tabela. Use **Editar ação** para categoria ψ, fatores manuais e vínculos.
+3. Use os quatro atalhos de **01 · Ações** se os números coincidirem com o modelo. PP de aço ocupa 1, CP de industrializados com adições in loco ocupa 2, temperaturas ocupam 4 e 5 e ventos ocupam 6 a 9, na ordem X+, Y+, X− e Y−. A sobrecarga pode ser cadastrada no 3 conforme o uso. Se houver conflito, o lote inteiro fica de fora. Se preencher o maior número de caso simples, ações ativas acima do limite bloqueiam a geração.
+
+   Cadastre cada carregamento com o **mesmo número do caso no Robot** e um nome. Se a sobrecarga é o caso 4 no Robot, cadastre 4 aqui, mesmo que seja a terceira linha da lista. Para alterar casos já cadastrados, edite as células e salve as alterações da tabela. Use **Parâmetros** para categoria ψ, fatores manuais e vínculos. Em **Duplicar ação**, indique o número real e o nome e clique em **Salvar cópia**. Cancelar não altera o cadastro.
 4. Para quatro ventos alternativos, use quatro casos com o mesmo grupo e relação **Incompatíveis**. Deixe o vínculo avançado desmarcado: ele serve para partes inseparáveis de uma única ação física.
 5. Ajuste as hipóteses de G e os controles de Q conforme sua análise. As hipóteses favorável/desfavorável de G não exigem texto de justificativa.
-6. Gere as combinações e copie o texto, ou baixe o **Excel (.xlsx)** e copie as células da aba ROBOT a partir de A1. Cole na coluna **Nome** do Robot com **Tipo de combinação** imediatamente ao lado, antes de Caso e Coeficiente. A saída já inclui ELU/ELS (ou ULS/SLS); confira se o Robot aceitou esses rótulos.
+6. Confira a lista de casos simples em **02 · Gerar e copiar**. Se houver lacunas ou nomes de cópia, revise a numeração antes de confirmar. Gere as combinações e copie o texto, ou baixe o **Excel (.xlsx)** e copie as células da aba ROBOT a partir de A1. Cole na coluna **Nome** do Robot com **Tipo de combinação** imediatamente ao lado, antes de Caso e Coeficiente. A saída já inclui ELU/ELS (ou ULS/SLS); confira se o Robot aceitou esses rótulos.
 7. Para a memória de cálculo, baixe o Word com as combinações selecionadas, com o quadro de carregamentos e tabelas editáveis por família.
 8. Baixe o projeto JSON para continuar depois. Projetos PY01 podem ser reabertos; a seleção global de famílias substitui as antigas seleções individuais.
 

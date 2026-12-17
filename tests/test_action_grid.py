@@ -87,13 +87,18 @@ class GridTests(unittest.TestCase):
         next(x for x in at.button if x.label=="Gerar combinações").click().run()
         table=next(x for x in at.dataframe if (x.key or "").startswith("action_grid_"))
         state=at._tree.get_widget_states()
-        save=next(x for x in state.widgets if "FormSubmitter:action_grid_form" in x.id)
-        save.trigger_value=True
-        state.widgets.add(id=table.proto.id, string_value=json.dumps({
+        edit=json.dumps({
             "edited_rows":{"2":{"Caso":13, "Nome":"Novo vento", "Tipo":TYPE_LABELS["TEM"],
                                 "Grupo":2, "Relação":"Compatíveis"}},
             "added_rows":[], "deleted_rows":[],
-        }))
+        })
+        state.widgets.add(id=table.proto.id, string_value=edit)
+        at._run(state)
+        self.assertTrue(next(x for x in at.button if x.label=="Gerar combinações").disabled)
+        self.assertFalse(at.code)
+        next(x for x in at.button if x.label=="Salvar alterações da tabela").click()
+        state=at._tree.get_widget_states()
+        state.widgets.add(id=table.proto.id, string_value=edit)
         at._run(state)
         self.assertFalse(at.exception)
         self.assertFalse(at.error)
@@ -101,6 +106,8 @@ class GridTests(unittest.TestCase):
         a=at.session_state["project"]["actions"][2]
         self.assertEqual((a["case"],a["name"],a["type"],a["profile"],a["group"],a["compatibility"]),
                          (13,"Novo vento","TEM","TEM",2,"compatible"))
+        self.assertTrue(next(x for x in at.button if x.label=="Gerar combinações").disabled)
+        next(x for x in at.checkbox if x.label.startswith("Conferi os números")).check().run()
         next(x for x in at.button if x.label=="Gerar combinações").click().run()
         self.assertFalse(at.exception)
         self.assertEqual(at.session_state["primary_tab"],"02 · Gerar e copiar")

@@ -71,9 +71,9 @@ class PY02Tests(unittest.TestCase):
         self.assertEqual(a['case'],7);self.assertEqual(a['origin'],'CASO_7')
         self.assertEqual(a['families'],at.session_state['project']['families'])
     def test_favorable_edit_without_note(self):
-        at=self.app();self.click(at,'Editar ação')
+        at=self.app();self.click(at,'Parâmetros')
         next(x for x in at.selectbox if x.label=='Ponderações a considerar').set_value('favorable').run()
-        self.click(at,'Salvar ação');self.click(at,'Gerar combinações')
+        self.click(at,'Salvar parâmetros');self.click(at,'Gerar combinações')
         self.assertFalse(at.error)
         self.assertEqual(at.metric[0].value,'36')
     def test_advanced_link_survives_edit(self):
